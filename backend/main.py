@@ -1,17 +1,19 @@
-import os
 import math
 import joblib
 import json
+import re
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from urllib.request import Request, urlopen
-from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="NEXA AI Backend", version="2.0")
+app = FastAPI(title="NEXA AI Backend", version="2.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["https://egoidk.github.io"],
@@ -26,9 +28,6 @@ model = joblib.load(MODEL_PATH) if MODEL_PATH.exists() else None
 class Expense(BaseModel):
     description: str = Field(min_length=2, max_length=500)
     amount: float = Field(ge=0)
-
-class Prompt(BaseModel):
-    prompt: str = Field(min_length=2, max_length=5000)
 
 class LocationCheck(BaseModel):
     latitude: float = Field(ge=-90, le=90)
@@ -52,12 +51,12 @@ def get_json(url: str):
 
 @app.get("/")
 def root():
-    return {"service": "NEXA AI Backend", "status": "online", "version": "2.0"}
+    return {"service": "NEXA AI Backend", "status": "online", "version": "2.1.0"}
 
 @app.get("/health")
 def health():
     return {"status": "ok", "finance_model_loaded": model is not None,
-            "features": ["gdacs-disaster-alerts", "seasonal-crop-calendar", "farm-budget", "gemini-helper"]}
+            "features": ["multi-source-hazard-events", "USGS-earthquakes", "NASA-EONET-natural-events", "IMD-CAP-weather-alerts", "GDACS-disaster-events", "seasonal-crop-calendar", "farm-budget", "finance-classifier"]}
 
 @app.post("/predict-expense")
 def predict_expense(data: Expense):
@@ -95,65 +94,368 @@ def _point_from_geometry(geometry):
         return None
     return None
 
-@app.post("/hazard-assessment")
-def hazard_assessment(data: LocationCheck):
-    # GDACS is the only hazard data provider used by this endpoint.
+def _first_point(geometry):
+    point = _point_from_geometry(geometry)
+    return point
+
+def _normalise_event(source, title, event_type, date_value, lat=None, lon=None,
+                    url=None, description="", alert_level="Reported", severity=None):
+    if not date_value:
+        return None
     try:
-        feed = get_json("https://www.gdacs.org/gdacsapi/api/events/geteventlist/EVENTS4APP")
+        dt = datetime.fromisoformat(str(date_value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.astimezone(timezone.utc)
     except Exception:
-        raise HTTPException(502, "GDACS is temporarily unavailable. Please try again shortly.")
-    features = feed.get("features", []) if isinstance(feed, dict) else []
-    events = []
-    for feature in features:
+        try:
+            dt = parsedate_to_datetime(str(date_value)).astimezone(timezone.utc)
+        except Exception:
+            return None
+    now = datetime.now(timezone.utc)
+    if dt < now - timedelta(hours=24) or dt > now + timedelta(minutes=10):
+        return None
+    return {
+        "id": f"{source}:{title}:{dt.isoformat()}", "title": str(title or event_type or "Hazard event"),
+        "type": str(event_type or "other").lower(), "date": dt.isoformat(),
+        "time_ms": int(dt.timestamp() * 1000), "latitude": lat, "longitude": lon,
+        "source": source, "sources": [source], "url": url, "description": str(description or ""),
+        "alert_level": str(alert_level or "Reported"), "severity": severity,
+        "record_kind": "event"
+    }
+
+def _gdacs_feed():
+    feed = get_json("https://www.gdacs.org/gdacsapi/api/events/geteventlist/EVENTS4APP")
+    out = []
+    for feature in (feed.get("features", []) if isinstance(feed, dict) else []):
         props = feature.get("properties") or {}
-        point = _point_from_geometry(feature.get("geometry"))
+        point = _first_point(feature.get("geometry"))
         if not point:
             continue
         lat, lon = point
-        distance = _distance_km(data.latitude, data.longitude, lat, lon)
-        level = str(props.get("alertlevel") or props.get("alertLevel") or "Unknown").title()
-        event_type = str(props.get("eventtype") or props.get("eventType") or "Disaster")
-        events.append({
-            "name": props.get("eventname") or props.get("eventName") or props.get("name") or event_type,
-            "event_type": event_type,
-            "alert_level": level,
-            "country": props.get("country") or props.get("countryname") or "Location not specified",
-            "distance_km": round(distance),
-            "latitude": lat,
-            "longitude": lon,
-            "from_date": props.get("fromdate") or props.get("fromDate"),
-            "to_date": props.get("todate") or props.get("toDate"),
-            "url": props.get("url") or props.get("reportUrl") or props.get("detailsUrl"),
-        })
-    priority = {"Red": 3, "Orange": 2, "Green": 1}
-    events.sort(key=lambda e: (e["distance_km"], -priority.get(e["alert_level"], 0)))
-    nearby = [e for e in events if e["distance_km"] <= 500]
-    top = max((priority.get(e["alert_level"], 0) for e in nearby), default=0)
-    status = {3: "Red alert reported nearby", 2: "Orange alert reported nearby",
-              1: "Green alert reported nearby"}.get(top, "No GDACS alert found within 500 km")
+        raw_type = str(props.get("eventtype") or props.get("eventType") or "Other").upper()
+        typ = {"EQ":"earthquake", "FL":"flood", "TC":"cyclone", "WF":"wildfire", "VO":"volcano", "DR":"drought"}.get(raw_type, raw_type.lower())
+        ev = _normalise_event("GDACS", props.get("eventname") or props.get("eventName") or props.get("name") or "GDACS event", typ,
+            props.get("fromdate") or props.get("fromDate"), lat, lon,
+            props.get("url") or props.get("reportUrl") or props.get("detailsUrl"),
+            "Affected area: " + str(props.get("affectedareas") or props.get("affectedAreas") or props.get("country") or props.get("countryname") or "Not specified by GDACS"),
+            str(props.get("alertlevel") or props.get("alertLevel") or "Unknown").title())
+        if ev: out.append(ev)
+    return out
+
+def _usgs_feed():
+    feed = get_json("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson")
+    out = []
+    for feature in (feed.get("features", []) if isinstance(feed, dict) else []):
+        props = feature.get("properties") or {}
+        coords = (feature.get("geometry") or {}).get("coordinates") or []
+        if len(coords) < 2: continue
+        ms = props.get("time")
+        date_value = datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat() if isinstance(ms, (int, float)) else None
+        mag = props.get("mag")
+        detail = f"Magnitude {mag}" if mag is not None else "Magnitude not supplied"
+        if props.get("tsunami") == 1: detail += " · USGS tsunami flag set; check official tsunami authorities"
+        ev = _normalise_event("USGS", props.get("title") or "Earthquake", "earthquake", date_value,
+            float(coords[1]), float(coords[0]), props.get("url"), detail,
+            "USGS alert: " + str(props.get("alert") or "not supplied"), mag)
+        if ev: out.append(ev)
+    return out
+
+def _eonet_feed():
+    feed = get_json("https://eonet.gsfc.nasa.gov/api/v3/events?status=open&days=3&limit=200")
+    out = []
+    for item in (feed.get("events", []) if isinstance(feed, dict) else []):
+        geoms = item.get("geometry") or []
+        if not geoms: continue
+        latest = max(geoms, key=lambda g: str(g.get("date") or ""))
+        point = _first_point(latest.get("coordinates") and {"type":"Point", "coordinates": latest.get("coordinates")} if latest.get("type") == "Point" else latest)
+        if not point:
+            # EONET can return polygon/line geometry; use first coordinate only as a map locator.
+            point = _first_point(latest)
+        lat, lon = point if point else (None, None)
+        categories = item.get("categories") or []
+        cat = categories[0].get("title", "Natural event") if categories else "Natural event"
+        raw_cat = cat.lower()
+        typ = ("wildfire" if "wildfire" in raw_cat else "cyclone" if "cyclone" in raw_cat else "storm" if "storm" in raw_cat else "volcano" if "volcano" in raw_cat else "flood" if "flood" in raw_cat else "landslide" if "landslide" in raw_cat else "drought" if "drought" in raw_cat else "other")
+        ev = _normalise_event("NASA EONET", item.get("title") or cat, typ, latest.get("date"), lat, lon,
+            item.get("link"), item.get("description") or "NASA-curated natural event; see source for details.", "Reported")
+        if ev: out.append(ev)
+    return out
+
+def _imd_cap_feed():
+    # IMD Common Alerting Protocol RSS mirror. Alerts are kept distinct from observed events.
+    url = "https://cap-sources.s3.amazonaws.com/in-imd-en/rss.xml"
+    req = Request(url, headers={"User-Agent": "NEXA-Community-Intelligence/3.0"})
+    with urlopen(req, timeout=12) as response:
+        raw = response.read()
+    root = ET.fromstring(raw)
+    out = []
+    for item in root.iter():
+        if item.tag.split("}")[-1].lower() not in ("item", "entry"):
+            continue
+        fields = {child.tag.split("}")[-1].lower(): (child.text or "").strip() for child in list(item)}
+        title = fields.get("title") or "IMD weather alert"
+        date_value = fields.get("pubdate") or fields.get("published") or fields.get("updated")
+        link = fields.get("link")
+        if not link:
+            link_node = next((c for c in list(item) if c.tag.split("}")[-1].lower() == "link"), None)
+            link = link_node.attrib.get("href") if link_node is not None else None
+        desc = re.sub(r"<[^>]+>", " ", fields.get("description") or fields.get("summary") or "")
+        ev = _normalise_event("IMD CAP", title, "official weather warning", date_value, None, None, link, desc,
+                              "Official warning · severity details in source")
+        if ev:
+            ev["record_kind"] = "warning"
+            out.append(ev)
+    return out
+
+FEED_LOADERS = {
+    "GDACS": _gdacs_feed,
+    "USGS": _usgs_feed,
+    "NASA EONET": _eonet_feed,
+    "IMD CAP": _imd_cap_feed,
+}
+
+def collect_hazard_events():
+    events, statuses = [], {}
+    with ThreadPoolExecutor(max_workers=len(FEED_LOADERS)) as pool:
+        futures = {pool.submit(loader): name for name, loader in FEED_LOADERS.items()}
+        for future in as_completed(futures):
+            name = futures[future]
+            try:
+                rows = future.result()
+                events.extend(rows)
+                statuses[name] = {"online": True, "count": len(rows), "message": "Connected"}
+            except Exception as exc:
+                statuses[name] = {"online": False, "count": 0, "message": str(exc)[:180]}
+    # Deduplicate cross-provider reports when type, time and location strongly overlap.
+    merged = []
+    for ev in sorted(events, key=lambda x: x["time_ms"], reverse=True):
+        match = None
+        for old in merged:
+            if old["type"] != ev["type"]: continue
+            if abs(old["time_ms"] - ev["time_ms"]) > 6 * 3600 * 1000: continue
+            if None in (old.get("latitude"), old.get("longitude"), ev.get("latitude"), ev.get("longitude")): continue
+            if _distance_km(old["latitude"], old["longitude"], ev["latitude"], ev["longitude"]) <= 30:
+                match = old; break
+        if match:
+            for src in ev.get("sources", []):
+                if src not in match["sources"]: match["sources"].append(src)
+            if not match.get("url") and ev.get("url"): match["url"] = ev["url"]
+            if ev.get("description") and ev["description"] not in match["description"]:
+                match["description"] += " · " + ev["description"]
+        else:
+            merged.append(ev)
+    merged.sort(key=lambda x: x["time_ms"], reverse=True)
+    return merged, statuses
+
+@app.get("/hazard-events")
+def hazard_events():
+    events, feeds = collect_hazard_events()
+    online = sum(1 for x in feeds.values() if x["online"])
+    return {"events": events, "count": len(events), "feeds": feeds,
+            "feeds_online": online, "feeds_total": len(FEED_LOADERS),
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "window_hours": 24,
+            "limitations": "The rolling 24-hour list includes reported event start/observation times and separately labelled official warnings by issue time. Coverage varies by provider; this is not an exhaustive global register or an emergency dispatch service."}
+
+def _first_point(geometry):
+    point = _point_from_geometry(geometry)
+    return point
+
+def _normalise_event(source, title, event_type, date_value, lat=None, lon=None,
+                    url=None, description="", alert_level="Reported", severity=None):
+    if not date_value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(date_value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.astimezone(timezone.utc)
+    except Exception:
+        try:
+            dt = parsedate_to_datetime(str(date_value)).astimezone(timezone.utc)
+        except Exception:
+            return None
+    now = datetime.now(timezone.utc)
+    if dt < now - timedelta(hours=24) or dt > now + timedelta(minutes=10):
+        return None
+    return {
+        "id": f"{source}:{title}:{dt.isoformat()}", "title": str(title or event_type or "Hazard event"),
+        "type": str(event_type or "other").lower(), "date": dt.isoformat(),
+        "time_ms": int(dt.timestamp() * 1000), "latitude": lat, "longitude": lon,
+        "source": source, "sources": [source], "url": url, "description": str(description or ""),
+        "alert_level": str(alert_level or "Reported"), "severity": severity,
+        "record_kind": "event"
+    }
+
+def _gdacs_feed():
+    feed = get_json("https://www.gdacs.org/gdacsapi/api/events/geteventlist/EVENTS4APP")
+    out = []
+    for feature in (feed.get("features", []) if isinstance(feed, dict) else []):
+        props = feature.get("properties") or {}
+        point = _first_point(feature.get("geometry"))
+        if not point:
+            continue
+        lat, lon = point
+        raw_type = str(props.get("eventtype") or props.get("eventType") or "Other").upper()
+        typ = {"EQ":"earthquake", "FL":"flood", "TC":"cyclone", "WF":"wildfire", "VO":"volcano", "DR":"drought"}.get(raw_type, raw_type.lower())
+        ev = _normalise_event("GDACS", props.get("eventname") or props.get("eventName") or props.get("name") or "GDACS event", typ,
+            props.get("fromdate") or props.get("fromDate"), lat, lon,
+            props.get("url") or props.get("reportUrl") or props.get("detailsUrl"),
+            "Affected area: " + str(props.get("affectedareas") or props.get("affectedAreas") or props.get("country") or props.get("countryname") or "Not specified by GDACS"),
+            str(props.get("alertlevel") or props.get("alertLevel") or "Unknown").title())
+        if ev: out.append(ev)
+    return out
+
+def _usgs_feed():
+    feed = get_json("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson")
+    out = []
+    for feature in (feed.get("features", []) if isinstance(feed, dict) else []):
+        props = feature.get("properties") or {}
+        coords = (feature.get("geometry") or {}).get("coordinates") or []
+        if len(coords) < 2: continue
+        ms = props.get("time")
+        date_value = datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat() if isinstance(ms, (int, float)) else None
+        mag = props.get("mag")
+        detail = f"Magnitude {mag}" if mag is not None else "Magnitude not supplied"
+        if props.get("tsunami") == 1: detail += " · USGS tsunami flag set; check official tsunami authorities"
+        ev = _normalise_event("USGS", props.get("title") or "Earthquake", "earthquake", date_value,
+            float(coords[1]), float(coords[0]), props.get("url"), detail,
+            "USGS alert: " + str(props.get("alert") or "not supplied"), mag)
+        if ev: out.append(ev)
+    return out
+
+def _eonet_feed():
+    feed = get_json("https://eonet.gsfc.nasa.gov/api/v3/events?status=open&days=3&limit=200")
+    out = []
+    for item in (feed.get("events", []) if isinstance(feed, dict) else []):
+        geoms = item.get("geometry") or []
+        if not geoms: continue
+        latest = max(geoms, key=lambda g: str(g.get("date") or ""))
+        point = _first_point(latest.get("coordinates") and {"type":"Point", "coordinates": latest.get("coordinates")} if latest.get("type") == "Point" else latest)
+        if not point:
+            # EONET can return polygon/line geometry; use first coordinate only as a map locator.
+            point = _first_point(latest)
+        lat, lon = point if point else (None, None)
+        categories = item.get("categories") or []
+        cat = categories[0].get("title", "Natural event") if categories else "Natural event"
+        ev = _normalise_event("NASA EONET", item.get("title") or cat, cat.lower(), latest.get("date"), lat, lon,
+            item.get("link"), item.get("description") or "NASA-curated natural event; see source for details.", "Reported")
+        if ev: out.append(ev)
+    return out
+
+def _imd_cap_feed():
+    # IMD Common Alerting Protocol RSS mirror. Alerts are kept distinct from observed events.
+    url = "https://cap-sources.s3.amazonaws.com/in-imd-en/rss.xml"
+    req = Request(url, headers={"User-Agent": "NEXA-Community-Intelligence/3.0"})
+    with urlopen(req, timeout=12) as response:
+        raw = response.read()
+    root = ET.fromstring(raw)
+    out = []
+    for item in root.iter():
+        if item.tag.split("}")[-1].lower() not in ("item", "entry"):
+            continue
+        fields = {child.tag.split("}")[-1].lower(): (child.text or "").strip() for child in list(item)}
+        title = fields.get("title") or "IMD weather alert"
+        date_value = fields.get("pubdate") or fields.get("published") or fields.get("updated")
+        link = fields.get("link")
+        if not link:
+            link_node = next((c for c in list(item) if c.tag.split("}")[-1].lower() == "link"), None)
+            link = link_node.attrib.get("href") if link_node is not None else None
+        desc = re.sub(r"<[^>]+>", " ", fields.get("description") or fields.get("summary") or "")
+        ev = _normalise_event("IMD CAP", title, "official weather warning", date_value, None, None, link, desc,
+                              "Official warning · severity details in source")
+        if ev:
+            ev["record_kind"] = "warning"
+            out.append(ev)
+    return out
+
+FEED_LOADERS = {
+    "GDACS": _gdacs_feed,
+    "USGS": _usgs_feed,
+    "NASA EONET": _eonet_feed,
+    "IMD CAP": _imd_cap_feed,
+}
+
+def collect_hazard_events():
+    events, statuses = [], {}
+    with ThreadPoolExecutor(max_workers=len(FEED_LOADERS)) as pool:
+        futures = {pool.submit(loader): name for name, loader in FEED_LOADERS.items()}
+        for future in as_completed(futures):
+            name = futures[future]
+            try:
+                rows = future.result()
+                events.extend(rows)
+                statuses[name] = {"online": True, "count": len(rows), "message": "Connected"}
+            except Exception as exc:
+                statuses[name] = {"online": False, "count": 0, "message": str(exc)[:180]}
+    # Deduplicate cross-provider reports when type, time and location strongly overlap.
+    merged = []
+    for ev in sorted(events, key=lambda x: x["time_ms"], reverse=True):
+        match = None
+        for old in merged:
+            if old["type"] != ev["type"]: continue
+            if abs(old["time_ms"] - ev["time_ms"]) > 6 * 3600 * 1000: continue
+            if None in (old.get("latitude"), old.get("longitude"), ev.get("latitude"), ev.get("longitude")): continue
+            if _distance_km(old["latitude"], old["longitude"], ev["latitude"], ev["longitude"]) <= 30:
+                match = old; break
+        if match:
+            for src in ev.get("sources", []):
+                if src not in match["sources"]: match["sources"].append(src)
+            if not match.get("url") and ev.get("url"): match["url"] = ev["url"]
+            if ev.get("description") and ev["description"] not in match["description"]:
+                match["description"] += " · " + ev["description"]
+        else:
+            merged.append(ev)
+    merged.sort(key=lambda x: x["time_ms"], reverse=True)
+    return merged, statuses
+
+@app.get("/hazard-events")
+def hazard_events():
+    events, feeds = collect_hazard_events()
+    online = sum(1 for x in feeds.values() if x["online"])
+    return {"events": events, "count": len(events), "feeds": feeds,
+            "feeds_online": online, "feeds_total": len(FEED_LOADERS),
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "window_hours": 24,
+            "limitations": "The rolling 24-hour list includes reported event start/observation times and separately labelled official warnings by issue time. Coverage varies by provider; this is not an exhaustive global register or an emergency dispatch service."}
+
+@app.get("/gdacs-events")
+def gdacs_events():
+    # Compatibility endpoint for older frontend versions.
+    events, feeds = collect_hazard_events()
+    gdacs = [e for e in events if "GDACS" in e.get("sources", [])]
+    return {"source": "GDACS", "count": len(gdacs), "events": gdacs,
+            "feeds": feeds, "retrieved_at": datetime.now(timezone.utc).isoformat()}
+
+@app.post("/hazard-assessment")
+def hazard_assessment(data: LocationCheck):
+    events, feeds = collect_hazard_events()
+    mapped = []
+    for ev in events:
+        if ev.get("latitude") is None or ev.get("longitude") is None: continue
+        distance = round(_distance_km(data.latitude, data.longitude, ev["latitude"], ev["longitude"]))
+        if distance <= 500:
+            ev = dict(ev); ev["distance_km"] = distance; mapped.append(ev)
+    mapped.sort(key=lambda e: e["distance_km"])
+    warnings = [e for e in events if e.get("record_kind") == "warning"]
     precautions = [
-        "Open the linked GDACS event and follow instructions from local authorities.",
+        "Open the linked source and follow instructions from the issuing authority.",
         "Do not enter damaged buildings, floodwater or restricted disaster areas.",
         "Keep emergency contacts, medicines, drinking water and essential documents ready.",
         "If officials issue an evacuation order, follow the designated route and shelter."
-    ] if nearby else [
-        "No GDACS event was found within the 500 km search radius in the current feed.",
+    ] if mapped or warnings else [
+        "No mapped event was found within 500 km in the connected feeds.",
         "This does not prove the area is hazard-free; follow local authority alerts and emergency instructions."
     ]
     return {
-        "overall_status": status,
+        "overall_status": f"{len(mapped)} mapped event(s) within 500 km; {len(warnings)} official warning(s) in the 24-hour feed",
         "location": data.location,
-        "summary": f"GDACS returned {len(events)} mapped disaster event(s); {len(nearby)} are within 500 km of the selected location.",
-        "signals": [
-            f'{e["alert_level"]} {e["event_type"]}: {e["name"]} — {e["country"]}, about {e["distance_km"]} km away.'
-            for e in nearby[:10]
-        ] or ["No mapped GDACS event is currently within 500 km."],
-        "precautions": precautions,
-        "events": nearby[:25],
-        "checked_at": datetime.now(timezone.utc).isoformat(),
-        "source": "Global Disaster Alert and Coordination System (GDACS)",
-        "radius_km": 500,
-        "limitations": "GDACS reports disaster events and alert areas; distance is measured from event geometry and is not a street-level risk or evacuation-zone determination."
+        "summary": f"Connected {sum(1 for v in feeds.values() if v['online'])}/{len(feeds)} hazard feeds. Found {len(mapped)} mapped event(s) within 500 km.",
+        "signals": [f"{e['type']}: {e['title']} — about {e['distance_km']} km away · {', '.join(e['sources'])}" for e in mapped[:10]] or ["No mapped event currently appears within 500 km."],
+        "precautions": precautions, "events": mapped[:25], "checked_at": datetime.now(timezone.utc).isoformat(),
+        "source": "NEXA multi-source hazard aggregation", "radius_km": 500,
+        "limitations": "Distances use provider event points and are not street-level risk, flood boundaries or evacuation-zone determinations. Official warnings may not include coordinates."
     }
 
 @app.post("/crop-calendar")
@@ -202,28 +504,4 @@ def farm_budget(data: FarmBudget):
     largest = max(items, key=items.get) if total else "No costs entered"
     return {"total_cost": round(total, 2), "cost_per_acre": round(total / data.area_acres, 2),
             "area_acres": data.area_acres, "largest_cost": largest, "cost_breakdown": items}
-
-@app.post("/gemini")
-def gemini(data: Prompt):
-    key = os.getenv("GEMINI_API_KEY")
-    if not key:
-        raise HTTPException(503, "Set GEMINI_API_KEY in the backend environment first.")
-    try:
-        from google import genai
-        client = genai.Client(api_key=key)
-        system_note = (
-            "You are NEXA AI Helper. Help with hazard preparedness, farming and practical budgeting. "
-            "Separate verified data from estimates. Never claim a weather signal is an official warning, "
-            "never invent nearby affected areas or shelters, and direct urgent hazard decisions to official "
-            "IMD, NDMA and local administration. For crop advice, state regional uncertainty and recommend "
-            "local KVK/agriculture department confirmation. For finance, explain calculations and avoid "
-            "guaranteed returns or personalised investment recommendations. Keep answers concise and actionable."
-        )
-        response = client.models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-            contents=system_note + "\n\nUser question:\n" + data.prompt
-        )
-        return {"answer": response.text or "No text response returned."}
-    except Exception as exc:
-        raise HTTPException(502, f"Gemini request failed: {exc}")
 
