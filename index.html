@@ -145,7 +145,7 @@ init();setTimeout(()=>$('testBackend')?.click(),1200);
 </script>
 <section class="view" id="driving">
  <section class="card">
-  <div class="maptools"><div><h3>NEXA 3D Driving Game</h3><p class="sub">A small arcade driving simulator inside NEXA. Avoid traffic, collect distance and beat your best score.</p></div><span class="status" id="driveStatus">Ready</span></div>
+  <div class="maptools"><div><h3>NEXA 3D Driving Game</h3><p class="sub">A more immersive highway drive with perspective roads, scenery, traffic, vehicle lighting and responsive touch controls.</p></div><span class="status" id="driveStatus">Ready</span></div>
   <div class="game-shell">
    <div>
     <div class="game-stage"><canvas id="drivingCanvas" aria-label="3D road driving game"></canvas><div class="game-hud"><span id="driveScore">Distance: 0 m</span><span id="drivePoints">Score: 0</span><span id="driveSpeed">Speed: 0 km/h</span><span id="driveBest">Best: 0 m</span></div></div>
@@ -155,30 +155,97 @@ init();setTimeout(()=>$('testBackend')?.click(),1200);
     </div>
    </div>
    <aside class="game-side">
-    <div class="item"><b>Controls</b><p class="game-note">Use ◀ / ▶ or A / D to steer. Hold the centre Brake button or press ↓ to slow down. On a keyboard, ↑ accelerates.</p></div>
-    <div class="item"><b>Objective</b><p class="game-note">Stay on the road and avoid the traffic. Your distance and best run are shown above.</p></div>
+    <div class="item"><b>Controls</b><p class="game-note">Hold Left / Right or A / D to steer. Hold Accelerate / ↑ to gain speed and Brake / ↓ to slow down. Steering becomes more responsive at higher speeds.</p></div>
+    <div class="item"><b>Objective</b><p class="game-note">Stay in your lane, avoid traffic and roadside barriers, and manage your speed. Your distance and best run are shown above.</p></div>
     <button class="btn" id="drivePause">Pause / Resume</button>
-    <p class="game-note">This is an arcade mini-game, not a real driving simulator. It does not control a real vehicle or provide real-road conditions.</p>
+    <p class="game-note">Realistic-style visual simulation for the NEXA demo. Driving physics, traffic and road conditions are simulated, not real-world data.</p>
    </aside>
   </div>
  </section>
 </section><script>
-// NEXA lightweight Canvas driving game. Runs locally without external game libraries.
+// NEXA immersive pseudo-3D highway driving simulator. Canvas-only; mobile friendly.
 (()=>{
- const canvas=$('drivingCanvas');if(!canvas)return;const ctx=canvas.getContext('2d');if(!ctx){$('driveStatus').textContent='Canvas is not supported in this browser';return;}
- const game={running:false,paused:false,over:false,last:0,time:0,distance:0,speed:0,steer:0,brake:false,traffic:[],spawn:0,score:0,best:Number(localStorage.getItem('nexa-drive-best')||0),keys:{}};
- const road={};function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(window.devicePixelRatio||1,2);canvas.width=Math.max(320,Math.floor(r.width*d));canvas.height=Math.max(300,Math.floor(r.height*d));ctx.setTransform(d,0,0,d,0,0);road.w=r.width;road.h=r.height;draw()}
- function rounded(x,y,w,h,r,fill){ctx.fillStyle=fill;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
- function car(x,y,w,h,color,player=false){rounded(x-w/2,y-h/2,w,h,Math.max(5,w*.18),color);rounded(x-w*.31,y-h*.28,w*.62,h*.24,4,player?'#bcefff':'#d7e8f3');rounded(x-w*.31,y+h*.06,w*.62,h*.2,4,'#10283b');ctx.fillStyle='#101722';ctx.fillRect(x-w*.58,y-h*.28,w*.13,h*.25);ctx.fillRect(x+w*.45,y-h*.28,w*.13,h*.25);ctx.fillRect(x-w*.58,y+h*.13,w*.13,h*.25);ctx.fillRect(x+w*.45,y+h*.13,w*.13,h*.25);if(player){ctx.fillStyle='#f7fbff';ctx.fillRect(x-w*.34,y-h*.43,w*.2,3);ctx.fillRect(x+w*.14,y-h*.43,w*.2,3)}}
- function draw(){const w=road.w||canvas.clientWidth||640,h=road.h||canvas.clientHeight||400;if(!w||!h)return;ctx.clearRect(0,0,w,h);const horizon=h*.19;const grad=ctx.createLinearGradient(0,0,0,h);grad.addColorStop(0,'#102e3b');grad.addColorStop(1,'#173c35');ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);ctx.fillStyle='#234b3b';ctx.fillRect(0,horizon,w,h-horizon);const cx=w/2,topW=w*.22,bottomW=w*.86;ctx.fillStyle='#273646';ctx.beginPath();ctx.moveTo(cx-topW/2,horizon);ctx.lineTo(cx+topW/2,horizon);ctx.lineTo(cx+bottomW/2,h);ctx.lineTo(cx-bottomW/2,h);ctx.closePath();ctx.fill();ctx.strokeStyle='#e3edf0';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(cx-topW/2,horizon);ctx.lineTo(cx-bottomW/2,h);ctx.moveTo(cx+topW/2,horizon);ctx.lineTo(cx+bottomW/2,h);ctx.stroke();const offset=(game.time*game.speed*.65)%70;for(let i=0;i<12;i++){const z=(i/12+offset/70)%1,y=horizon+(h-horizon)*z*z;const roadW=topW+(bottomW-topW)*z*z;ctx.strokeStyle='#e8f1f2';ctx.lineWidth=1+z*2;ctx.setLineDash([12*z+2,12*z+5]);ctx.beginPath();ctx.moveTo(cx,y);ctx.lineTo(cx,y+Math.max(2,18*z));ctx.stroke();ctx.setLineDash([]);if(i%2===0){const side=roadW*.58+12;ctx.fillStyle='#6b9e83';ctx.fillRect(cx-side-5,y-12*z,8*z+2,14*z+2);ctx.fillRect(cx+side-3,y-12*z,8*z+2,14*z+2)}}
- const scale=(y)=>{const z=Math.max(0,Math.min(1,(y-horizon)/(h-horizon)));return .35+z*.75};game.traffic.forEach(t=>{const z=Math.max(0,Math.min(1,t.z)),y=horizon+(h-horizon)*z*z,x=cx+t.lane*(topW*.35+(bottomW*.35-topW*.35)*z*z);const sc=scale(y);car(x,y,28*sc,48*sc,t.color)});const playerX=cx+game.steer*w*.24,playerY=h*.81;car(playerX,playerY,Math.max(30,w*.075),Math.max(52,h*.14),'#159ed1',true);if(!game.running){ctx.fillStyle='#06182acc';ctx.fillRect(0,0,w,h);ctx.textAlign='center';ctx.fillStyle='#eaf8ff';ctx.font='700 23px system-ui';ctx.fillText(game.over?'CRASHED':'NEXA DRIVE',cx,h*.43);ctx.font='13px system-ui';ctx.fillStyle='#a8c9da';ctx.fillText(game.over?'Tap Restart to try again':'Press Start to begin driving',cx,h*.49);ctx.textAlign='start'}
+ const canvas=$('drivingCanvas');if(!canvas)return;const ctx=canvas.getContext('2d');if(!ctx){$('driveStatus').textContent='Canvas is not supported';return;}
+ const game={running:false,paused:false,over:false,last:0,time:0,distance:0,speed:0,steer:0,steerVel:0,brake:false,traffic:[],spawn:0,keys:{},curve:0,roadPos:0,shake:0,best:Number(localStorage.getItem('nexa-drive-best')||0),weather:'clear'};
+ const road={w:640,h:420,dpr:1};
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ const rnd=(a,b)=>a+Math.random()*(b-a);
+ function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(window.devicePixelRatio||1,2);road.w=Math.max(320,r.width);road.h=Math.max(300,r.height);road.dpr=d;canvas.width=Math.round(road.w*d);canvas.height=Math.round(road.h*d);ctx.setTransform(d,0,0,d,0,0);draw();}
+ function poly(points,fill,stroke,lw=1){ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)ctx.lineTo(points[i][0],points[i][1]);ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}}
+ function rounded(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}}
+ function project(z){const h=road.h,w=road.w,horizon=h*.31;const q=clamp(z,0,1);const y=horizon+(h-horizon)*q*q;const roadWidth=w*(.10+.80*q);const bend=Math.sin(game.roadPos*.00075)*w*.055+Math.sin(game.roadPos*.00031)*w*.025;const cx=w*.5+bend*(q*q);return {x:cx,y,width:roadWidth,q};}
+ function car(x,y,w,h,color,player=false,truck=false){
+   ctx.save();ctx.translate(x,y);
+   // Ground contact shadow
+   ctx.fillStyle='#02071188';ctx.beginPath();ctx.ellipse(0,h*.40,w*.66,h*.12,0,0,Math.PI*2);ctx.fill();
+   // Wheels
+   const wheelW=w*.16,wheelH=h*.27;rounded(-w*.53,-h*.23,wheelW,wheelH,Math.max(2,w*.04),'#080d14');rounded(w*.37,-h*.23,wheelW,wheelH,Math.max(2,w*.04),'#080d14');rounded(-w*.53,h*.13,wheelW,wheelH,Math.max(2,w*.04),'#080d14');rounded(w*.37,h*.13,wheelW,wheelH,Math.max(2,w*.04),'#080d14');
+   // Body silhouette and highlights
+   const body=ctx.createLinearGradient(-w/2,0,w/2,0);body.addColorStop(0,'#101a28');body.addColorStop(.18,color);body.addColorStop(.55,color);body.addColorStop(1,'#101827');
+   if(truck){rounded(-w*.48,-h*.43,w*.96,h*.83,w*.09,body,'#d4e2ee55');rounded(-w*.38,-h*.37,w*.76,h*.25,w*.04,'#253d52');rounded(-w*.34,-h*.33,w*.68,h*.17,w*.025,'#91b8ce');}
+   else {poly([[-w*.43,h*.35],[-w*.5,-h*.04],[-w*.37,-h*.34],[-w*.22,-h*.45],[w*.22,-h*.45],[w*.38,-h*.34],[w*.5,-h*.04],[w*.43,h*.35]],body,'#d5e6f255',Math.max(1,w*.025));
+     poly([[-w*.31,-h*.13],[-w*.25,-h*.34],[-w*.16,-h*.39],[w*.16,-h*.39],[w*.25,-h*.34],[w*.31,-h*.13]],player?'#8fc9e5':'#9bb8c8','#d7efff88',1);
+     poly([[-w*.27,-h*.09],[w*.27,-h*.09],[w*.31,h*.22],[-w*.31,h*.22]],'#172a3a');
+   }
+   // Front/rear lights and grille
+   const lights=player?'#dff7ff':'#ff4f56';rounded(-w*.37,h*.22,w*.19,h*.08,2,lights);rounded(w*.18,h*.22,w*.19,h*.08,2,lights);rounded(-w*.16,h*.31,w*.32,h*.045,2,'#080f18');
+   if(player){ctx.shadowColor='#55caff';ctx.shadowBlur=12;rounded(-w*.37,h*.22,w*.19,h*.08,2,'#f3fbff');rounded(w*.18,h*.22,w*.19,h*.08,2,'#f3fbff');ctx.shadowBlur=0;}
+   ctx.restore();
  }
- function hud(){ $('driveScore').textContent='Distance: '+Math.floor(game.distance)+' m';$('drivePoints').textContent='Score: '+Math.floor(game.distance*10);$('driveSpeed').textContent='Speed: '+Math.round(game.speed)+' km/h';$('driveBest').textContent='Best: '+Math.floor(game.best)+' m';$('driveStatus').textContent=game.over?'Crashed':game.paused?'Paused':game.running?'Driving':'Ready';}
- function reset(){game.running=true;game.paused=false;game.over=false;game.distance=0;game.speed=24;game.steer=0;game.traffic=[];game.spawn=0;game.time=0;game.last=performance.now();hud();requestAnimationFrame(loop)}
- function end(){game.running=false;game.over=true;game.best=Math.max(game.best,game.distance);localStorage.setItem('nexa-drive-best',String(Math.floor(game.best)));hud();draw()}
- function loop(now){if(!game.running||game.paused)return;const dt=Math.min(.04,(now-game.last)/1000||0);game.last=now;game.time+=dt;const accel=game.keys.ArrowUp||game.keys.w||game.keys.W;game.speed=Math.max(0,Math.min(150,game.speed+(accel?48:-9)*dt-(game.brake||game.keys.ArrowDown?-100*dt:0)));game.steer=Math.max(-1,Math.min(1,game.steer+((game.keys.ArrowLeft||game.keys.a||game.keys.A)?-2.6:0)*dt+((game.keys.ArrowRight||game.keys.d||game.keys.D)?2.6:0)*dt));if(!(game.keys.ArrowLeft||game.keys.a||game.keys.A||game.keys.ArrowRight||game.keys.d||game.keys.D))game.steer*=Math.pow(.08,dt);game.distance+=game.speed*dt/3.6;game.spawn-=dt;if(game.spawn<=0&&game.speed>10){game.traffic.push({z:0,lane:(Math.random()-.5)*1.45,color:['#d45a58','#e3b64e','#738cdb','#b9c8d0'][Math.floor(Math.random()*4)]});game.spawn=Math.max(.65,1.8-game.speed/130)}game.traffic.forEach(t=>t.z+=dt*(.22+game.speed/190));game.traffic=game.traffic.filter(t=>t.z<1.12);const px=game.steer;for(const t of game.traffic){if(t.z>.78&&t.z<.94&&Math.abs(t.lane-px*.95)<.23){end();return}}if(Math.abs(game.steer)>1.08){end();return}game.best=Math.max(game.best,game.distance);draw();hud();requestAnimationFrame(loop)}
- function hold(id,fn){const el=$(id);if(!el)return;const down=e=>{e.preventDefault();fn(true)},up=e=>{e.preventDefault();fn(false)};el.addEventListener('pointerdown',down);['pointerup','pointercancel','pointerleave'].forEach(ev=>el.addEventListener(ev,up));}
- $('driveStart').addEventListener('click',reset);$('drivePause').addEventListener('click',()=>{if(!game.running)return;game.paused=!game.paused;if(game.paused){hud();draw()}else{game.last=performance.now();hud();requestAnimationFrame(loop)}});hold('driveLeft',v=>game.keys.ArrowLeft=v);hold('driveRight',v=>game.keys.ArrowRight=v);hold('driveBrake',v=>game.brake=v);hold('driveAccelerate',v=>game.keys.ArrowUp=v);window.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();game.keys[e.key]=true;if(e.key===' '&&game.running){game.paused=!game.paused;if(!game.paused){game.last=performance.now();requestAnimationFrame(loop)}hud()}});window.addEventListener('keyup',e=>game.keys[e.key]=false);window.addEventListener('resize',resize);const gameTab=document.querySelector('[data-view="driving"]');gameTab?.addEventListener('click',()=>setTimeout(resize,80));$('driveBest').textContent='Best: '+Math.floor(game.best)+' m';resize();hud();
+ function tree(x,y,size,kind=0){ctx.save();ctx.translate(x,y);ctx.fillStyle='#07120f99';ctx.beginPath();ctx.ellipse(0,size*.08,size*.27,size*.09,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#493b2b';ctx.fillRect(-size*.045,-size*.28,size*.09,size*.35);const g=ctx.createRadialGradient(-size*.12,-size*.48,1,0,-size*.48,size*.42);g.addColorStop(0,kind?'#6e9d63':'#397b57');g.addColorStop(1,kind?'#244b3a':'#163e34');ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,-size*.5,size*.34,0,Math.PI*2);ctx.arc(-size*.2,-size*.4,size*.23,0,Math.PI*2);ctx.arc(size*.2,-size*.4,size*.23,0,Math.PI*2);ctx.fill();ctx.restore();}
+ function scenery(){const w=road.w,h=road.h,horizon=h*.31;
+   const sky=ctx.createLinearGradient(0,0,0,horizon+30);sky.addColorStop(0,'#071629');sky.addColorStop(.58,'#246080');sky.addColorStop(1,'#e2a978');ctx.fillStyle=sky;ctx.fillRect(0,0,w,horizon+35);
+   // Sun glow and distant hills
+   const sun=ctx.createRadialGradient(w*.78,horizon*.47,2,w*.78,horizon*.47,h*.22);sun.addColorStop(0,'#fff2c5aa');sun.addColorStop(1,'#ffcf7b00');ctx.fillStyle=sun;ctx.fillRect(w*.55,0,w*.45,horizon+50);
+   poly([[0,horizon+10],[w*.12,horizon*.66],[w*.25,horizon+5],[w*.4,horizon*.72],[w*.56,horizon+8],[w*.73,horizon*.62],[w*.9,horizon+5],[w,horizon*.7],[w,horizon+35],[0,horizon+35]],'#294b57');
+   const ground=ctx.createLinearGradient(0,horizon,0,h);ground.addColorStop(0,'#52704c');ground.addColorStop(1,'#172e27');ctx.fillStyle=ground;ctx.fillRect(0,horizon,w,h-horizon);
+   // Far roadside structures
+   for(let i=0;i<8;i++){let x=((i*173-game.roadPos*.07)%(w+100)+w+100)%(w+100)-50;let bh=18+(i%3)*10;ctx.fillStyle=i%2?'#344c55':'#3d555d';ctx.fillRect(x,horizon-bh*.2,20,bh);ctx.fillStyle='#d4b98b';for(let yy=0;yy<3;yy++)ctx.fillRect(x+4,horizon-bh*.2+yy*7,3,3);}
+ }
+ function drawRoad(){const w=road.w,h=road.h,horizon=h*.31;const top=project(0),bottom=project(1);const leftTop=top.x-top.width/2,rightTop=top.x+top.width/2,leftBot=bottom.x-bottom.width/2,rightBot=bottom.x+bottom.width/2;
+   // Roadside shoulders
+   poly([[leftTop-8,horizon],[rightTop+8,horizon],[rightBot+18,h],[leftBot-18,h]],'#a4a18b');
+   poly([[leftTop,horizon],[rightTop,horizon],[rightBot,h],[leftBot,h]],'#343b43');
+   // asphalt subtle bands
+   for(let i=0;i<16;i++){const z=i/16;const a=project(z),b=project((i+1)/16);ctx.strokeStyle=i%2?'#ffffff05':'#00000008';ctx.lineWidth=Math.max(1,b.width*.006);ctx.beginPath();ctx.moveTo(a.x-a.width/2,a.y);ctx.lineTo(b.x-b.width/2,b.y);ctx.stroke();}
+   // Outer edge lines
+   ctx.strokeStyle='#f4f0d9';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(leftTop,horizon);ctx.lineTo(leftBot,h);ctx.moveTo(rightTop,horizon);ctx.lineTo(rightBot,h);ctx.stroke();
+   // Dashed lane separators, perspective scaled and animated
+   for(let lane=1;lane<=2;lane++){for(let i=0;i<18;i++){const z=((i/18+((game.roadPos*.0008)%1))%1);const a=project(z),b=project(Math.min(1,z+.025+z*.012));const x1=a.x-a.width/2+a.width*lane/3,x2=b.x-b.width/2+b.width*lane/3;ctx.strokeStyle='#f6f4e8';ctx.globalAlpha=.35+z*.55;ctx.lineWidth=1+z*3;ctx.beginPath();ctx.moveTo(x1,a.y);ctx.lineTo(x2,b.y);ctx.stroke();} }ctx.globalAlpha=1;
+   // Rumple strips / guardrails and reflector posts
+   for(let i=0;i<14;i++){const z=((i/14+((game.roadPos*.00055)%1))%1);const p=project(z),s=2+z*8;for(const side of [-1,1]){const x=p.x+side*(p.width*.56+8+z*10);ctx.fillStyle=i%2?'#e7e6d9':'#cf5657';ctx.fillRect(x-s*.25,p.y-s*1.4,s*.5,s*1.6);ctx.fillStyle='#cbd5df';ctx.fillRect(x-s*.08,p.y-s*1.4,s*.16,s*1.6);}}
+ }
+ function drawWorld(){scenery();drawRoad();const w=road.w,h=road.h;
+   // Trees and roadside objects are depth sorted
+   for(let i=0;i<22;i++){const z=((i/22+((game.roadPos*.00048)%1))%1);const p=project(z),size=5+z*54;for(const side of [-1,1]){const x=p.x+side*(p.width*.62+size*.75+12*z);if(i%3===0){ctx.fillStyle='#52616a';ctx.fillRect(x-size*.12,p.y-size*.5,size*.24,size*.5);ctx.fillStyle='#d8e9f2';ctx.fillRect(x-size*.12,p.y-size*.5,size*.24,size*.12);}else tree(x,p.y,size,i%2);}}
+ }
+ function draw(){const w=road.w,h=road.h;if(!w||!h)return;ctx.clearRect(0,0,w,h);drawWorld();
+   // Traffic rendered from far to near
+   const sorted=[...game.traffic].sort((a,b)=>a.z-b.z);for(const t of sorted){const p=project(t.z),laneX=p.x+(t.lane-1)*p.width/3;const sc=.22+t.z*.95;car(laneX,p.y,Math.max(13,34*sc),Math.max(24,66*sc),t.color,false,t.truck);}
+   // Player vehicle with road-relative steering and suspension movement
+   const p=project(.83),playerX=p.x+game.steer*p.width*.34;const pw=Math.max(39,w*.105),ph=Math.max(67,h*.18);car(playerX,h*.84+Math.sin(game.time*14)*Math.min(2,game.speed/65),pw,ph,'#167bd4',true,false);
+   // Headlight beams at dusk/night tint
+   if(game.weather==='night'){const beam=ctx.createLinearGradient(playerX,h*.7,playerX,h*.2);beam.addColorStop(0,'#d5edff22');beam.addColorStop(1,'#d5edff00');poly([[playerX-pw*.35,h*.68],[playerX+pw*.35,h*.68],[playerX+pw*2,h*.27],[playerX-pw*2,h*.27]],beam);}
+   if(game.shake>0){game.shake=Math.max(0,game.shake-.6);}
+   if(!game.running){ctx.fillStyle='#020914a8';ctx.fillRect(0,0,w,h);ctx.textAlign='center';ctx.fillStyle='#f3f8ff';ctx.font='800 25px system-ui';ctx.fillText(game.over?'DRIVE ENDED':game.paused?'PAUSED':'NEXA HIGHWAY DRIVE',w/2,h*.44);ctx.font='13px system-ui';ctx.fillStyle='#c1d9eb';ctx.fillText(game.over?'Restart to take another run':'Press Start to enter the highway',w/2,h*.50);ctx.textAlign='start';}
+ }
+ function hud(){$('driveScore').textContent='Distance: '+game.distance.toFixed(1)+' km';$('drivePoints').textContent='Score: '+Math.floor(game.distance*100);$('driveSpeed').textContent='Speed: '+Math.round(game.speed)+' km/h';$('driveBest').textContent='Best: '+game.best.toFixed(1)+' km';$('driveStatus').textContent=game.over?'Drive ended':game.paused?'Paused':game.running?'Driving':'Ready';}
+ function reset(){game.running=true;game.paused=false;game.over=false;game.distance=0;game.speed=35;game.steer=0;game.steerVel=0;game.traffic=[];game.spawn=.5;game.time=0;game.roadPos=0;game.last=performance.now();hud();requestAnimationFrame(loop);}
+ function finish(){game.running=false;game.over=true;game.best=Math.max(game.best,game.distance);localStorage.setItem('nexa-drive-best',String(game.best));hud();draw();}
+ function loop(now){if(!game.running||game.paused)return;const dt=Math.min(.035,(now-game.last)/1000||0);game.last=now;game.time+=dt;
+   const left=!!(game.keys.ArrowLeft||game.keys.a||game.keys.A),right=!!(game.keys.ArrowRight||game.keys.d||game.keys.D),accel=!!(game.keys.ArrowUp||game.keys.w||game.keys.W),brake=game.brake||game.keys.ArrowDown;
+   const target=left?-1:right?1:0;game.steerVel+=(target*2.8-game.steerVel)*Math.min(1,dt*5);game.steer=clamp(game.steer+game.steerVel*dt,-1.25,1.25);if(!target){game.steer*=Math.pow(.18,dt);game.steerVel*=Math.pow(.06,dt);}
+   const drag=game.speed>0?4.5:0;game.speed=clamp(game.speed+(accel?34:0)-(brake?100:drag)*dt,0,190);game.roadPos+=game.speed*dt*1.8;game.distance+=game.speed*dt/3600;
+   game.spawn-=dt;if(game.spawn<=0&&game.speed>18){const lane=Math.floor(rnd(0,3));game.traffic.push({z:.02,lane,color:['#b83f3f','#d2a33e','#3e78b7','#c5cbd0','#277a58'][Math.floor(Math.random()*5)],truck:Math.random()<.18,speed:rnd(.13,.25)});game.spawn=clamp(2.1-game.speed/150,.72,1.7);}
+   game.traffic.forEach(t=>t.z+=dt*(.13+game.speed/230-t.speed));game.traffic=game.traffic.filter(t=>t.z<1.16&&t.z>-.12);
+   const playerLane=1+game.steer*.9;for(const t of game.traffic){if(t.z>.78&&t.z<.93&&Math.abs(t.lane-playerLane)<.34){finish();return;}}
+   if(Math.abs(game.steer)>1.04&&game.speed>35){game.speed=Math.max(0,game.speed-26*dt);if(Math.abs(game.steer)>1.2){finish();return;}}
+   game.best=Math.max(game.best,game.distance);draw();hud();requestAnimationFrame(loop);
+ }
+ function hold(id,fn){const el=$(id);if(!el)return;const down=e=>{e.preventDefault();fn(true);try{el.setPointerCapture(e.pointerId)}catch(_){}};const up=e=>{e.preventDefault();fn(false)};el.addEventListener('pointerdown',down);['pointerup','pointercancel','lostpointercapture','pointerleave'].forEach(ev=>el.addEventListener(ev,up));}
+ $('driveStart').addEventListener('click',reset);$('drivePause').addEventListener('click',()=>{if(!game.running&&!game.paused)return;game.paused=!game.paused;if(game.paused){game.running=false;hud();draw()}else{game.running=true;game.last=performance.now();hud();requestAnimationFrame(loop)}});
+ hold('driveLeft',v=>game.keys.ArrowLeft=v);hold('driveRight',v=>game.keys.ArrowRight=v);hold('driveBrake',v=>game.brake=v);hold('driveAccelerate',v=>game.keys.ArrowUp=v);
+ window.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();game.keys[e.key]=true;if(e.key===' '){if(game.running){game.running=false;game.paused=true;}else if(game.paused){game.paused=false;game.running=true;game.last=performance.now();requestAnimationFrame(loop);}hud();draw();}});window.addEventListener('keyup',e=>game.keys[e.key]=false);window.addEventListener('blur',()=>{game.keys={};game.brake=false;});window.addEventListener('resize',resize);document.querySelector('[data-view="driving"]')?.addEventListener('click',()=>setTimeout(resize,100));$('driveBest').textContent='Best: '+game.best.toFixed(1)+' km';resize();hud();
 })();
 </script>
 
