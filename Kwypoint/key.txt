@@ -1,0 +1,156 @@
+NEXA — LEARNING AND REVISION NOTES
+
+1.  WHAT IS NEXA? NEXA is a web-based AI and information platform
+    designed to bring environmental awareness, disaster information,
+    farming support, and basic financial assistance into one place. Its
+    goal is to make useful information easier to access through one
+    website.
+
+2.  MAIN PARTS OF THE SYSTEM
+
+FRONTEND (WEBSITE) The frontend is the part people see and use in a
+browser. NEXA has sections such as Overview, 3D Digital Twin,
+Environment, Disasters, Traffic & City, AI Farming, AI Studio, AI
+Models, and Preparedness. It displays information and sends requests to
+the backend.
+
+BACKEND (SERVER) The backend is built with Python and FastAPI. It
+receives requests from the website, processes them, contacts external
+services when needed, and sends results back, commonly in JSON format.
+The backend is hosted separately from the static GitHub Pages website.
+
+AI MODELS AND EXTERNAL DATA Some NEXA functions use a trained
+machine-learning model. Other functions retrieve public information from
+an API or use a language model. These are different technologies.
+
+3.  IMPORTANT MODULES
+
+HAZARD AI — GDACS The hazard assessment integration uses GDACS (Global
+Disaster Awareness and Coordination System) as its disaster-event data
+source. GDACS publishes information about events such as earthquakes,
+tropical cyclones, floods, volcanoes, and wildfires. NEXA’s backend
+retrieves event data, reads event locations and alert levels, and can
+estimate distance from a supplied location. A nearby event is a signal
+to investigate, not proof that a particular street or building is
+unsafe.
+
+FARMING AI The farming area is intended to help users understand crop
+disease images, seasonal crop choices, planting windows, and farm costs.
+The crop disease model is based on MobileNetV2 and was trained on the
+PlantVillage dataset with 38 classes. Its reported held-out validation
+accuracy was 94.08% during the project training process. This is a
+dataset validation result, not a guarantee of 94.08% accuracy on real
+farms. Camera quality, lighting, leaf condition, and diseases outside
+the 38 classes can affect predictions.
+
+CROP CALENDAR AND FARM BUDGET The crop calendar gives broad seasonal
+planting guidance, with Bihar/eastern Indo-Gangetic conditions in mind.
+It is a general guide and should be checked with local agricultural
+experts or a Krishi Vigyan Kendra (KVK). The farm-budget function adds
+costs entered by the user and can calculate totals or cost per acre. It
+does not automatically prove or predict crop profit unless reliable
+yield and market-price data are added.
+
+FINANCE AI The finance feature is a basic expense-support prototype. The
+included expense classifier was trained using synthetic/example data, so
+its classifications should be treated as experimental. It is not a bank
+connection, certified financial adviser, or guaranteed prediction
+system. Users should verify calculations and decisions.
+
+GEMINI ASSISTANT Gemini is the shared language-model assistant intended
+to support questions across hazard, farming, and finance topics. One
+backend environment variable named GEMINI_API_KEY is used for the
+server-side Gemini connection. The key must be stored as a secret in the
+hosting service, not inside the public website code or GitHub
+repository. GDACS is a separate public disaster-data source and does not
+use the Gemini key.
+
+4.  IMPORTANT TECHNICAL TERMS
+
+API: A defined way for two software systems to exchange requests and
+responses. Backend: Server-side code that handles requests and protects
+secrets. Frontend: The website interface shown to the user. FastAPI: A
+Python framework for building web APIs. JSON: A common text format for
+structured data exchanged by APIs. Machine learning: A method where a
+model learns patterns from training examples. MobileNetV2: A lightweight
+convolutional neural-network architecture often used for image
+classification. Dataset: A collection of examples used to train or
+evaluate a model. Training accuracy: Performance on examples used for
+learning. Validation accuracy: Performance on separate held-out examples
+used to evaluate the model. Environment variable: A configuration value
+stored outside source code, suitable for server secrets. Deployment:
+Publishing an application so it can run on a hosted server or website.
+
+5.  HOW A REQUEST TRAVELS THROUGH NEXA
+
+6.  A user opens the GitHub Pages website.
+
+7.  The user chooses a feature and enters information.
+
+8.  The browser sends a request to the Render-hosted FastAPI backend.
+
+9.  The backend runs the relevant logic. It may query GDACS, use the
+    crop model, calculate a budget, or call Gemini.
+
+10. The backend sends a response.
+
+11. The website displays the result.
+
+12. HOSTING AND DEPLOYMENT
+
+The frontend is hosted as a static website through GitHub Pages. The
+backend is hosted separately on Render at:
+https://nexa-g90i.onrender.com
+
+The service returned a status response showing: Service: NEXA AI Backend
+Status: online Version: 2.0
+
+This confirms that the status endpoint responded at that time. It does
+not by itself prove that every feature works end-to-end.
+
+7.  LIMITATIONS AND RESPONSIBLE USE
+
+-   No GDACS event returned does not mean there is no danger. The feed
+    may not contain every local incident.
+-   A distance calculation is not a street-level risk map, evacuation
+    boundary, or official emergency instruction.
+-   Follow local authorities for warnings, evacuation, and emergency
+    decisions.
+-   Plant disease predictions can be wrong, especially for unfamiliar
+    diseases or poor-quality photos.
+-   Seasonal crop guidance is general; local soil, irrigation, variety,
+    and KVK advice matter.
+-   The finance classifier is a prototype and should not be used as
+    professional financial advice.
+-   Keep API keys private. Never paste keys into public code,
+    screenshots, or GitHub commits.
+
+8.  QUICK REVISION QUESTIONS
+
+9.  What is the difference between frontend and backend?
+
+10. Why does NEXA use FastAPI?
+
+11. What does GDACS provide, and why is its result not an evacuation
+    order?
+
+12. What is MobileNetV2 used for in NEXA?
+
+13. What does 94.08% validation accuracy mean, and what does it not
+    mean?
+
+14. Why should GEMINI_API_KEY be stored on the server?
+
+15. Why is the finance classifier described as a prototype?
+
+16. What is the difference between deploying the website and deploying
+    the backend?
+
+USEFUL REFERENCES GDACS API documentation:
+https://www.gdacs.org/gdacsapi/swagger/index.html Gemini API guide:
+https://ai.google.dev/gemini-api/docs/get-started
+
+PROJECT STATUS NOTE These notes describe the intended and packaged NEXA
+build based on the project information available. The backend status
+endpoint has responded online, but complete browser-to-backend testing
+of every module has not been independently verified.

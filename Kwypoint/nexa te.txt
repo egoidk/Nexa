@@ -1,0 +1,142 @@
+NEXA — PROJECT EXPLANATION FOR TEACHER
+
+1.  SHORT INTRODUCTION
+
+“Good morning. My project is called NEXA. It is a web-based platform
+that brings together disaster information, environmental awareness,
+farming support, and basic financial tools. The main idea is to make
+useful information easier to access through one website. NEXA combines
+public data, machine-learning models, and an AI assistant.”
+
+2.  PROBLEM AND PURPOSE
+
+People often need to visit different sources to understand disaster
+alerts, farming information, and everyday costs. NEXA aims to organize
+several types of information in one interface. It is an educational
+prototype, not an official emergency service or a professional financial
+product.
+
+3.  MAIN FEATURES
+
+-   Hazard information: Uses GDACS event data to show relevant disaster
+    alerts and nearby event signals.
+-   AI Farming: Includes a crop-leaf disease classification model and
+    general seasonal crop guidance.
+-   Farm budget: Helps add farming expenses and calculate totals or cost
+    per acre.
+-   Finance support: Demonstrates basic expense categorization and
+    simple financial organization.
+-   Gemini assistant: Provides a shared conversational assistant for
+    questions related to the platform.
+-   Other interface areas: Overview, Environment, 3D Digital Twin,
+    Traffic & City, AI Studio, AI Models, and Preparedness.
+
+4.  HOW THE TECHNOLOGY WORKS
+
+Frontend: The website is the user interface. It is hosted on GitHub
+Pages.
+
+Backend: Python with FastAPI receives requests and performs processing.
+It is hosted separately on Render.
+
+Disaster data: GDACS provides public disaster-event information through
+an API.
+
+Crop AI: A MobileNetV2 image-classification model predicts among 38
+PlantVillage classes.
+
+Language AI: Gemini is called from the backend using one shared
+server-side secret.
+
+Data exchange: The browser and backend exchange structured information,
+commonly JSON.
+
+5.  SIMPLE SYSTEM WORKFLOW
+
+User | v NEXA website (GitHub Pages) | v FastAPI backend (Render) | +–>
+GDACS disaster data +–> Crop disease model +–> Finance logic +–> Gemini
+assistant | v Backend response | v Result displayed on the website
+
+6.  WHY ONE SHARED GEMINI KEY?
+
+A single GEMINI_API_KEY stored in Render can be reused by the backend’s
+Gemini assistant for supported modules. This avoids putting separate
+Gemini keys in each frontend section. The key is a secret and must never
+be exposed in browser JavaScript or committed to GitHub. GDACS is a
+separate data API and does not need the Gemini key.
+
+7.  WHAT MAKES THE PROJECT USEFUL?
+
+-   It combines several related information tools in one interface.
+-   It demonstrates how a website can communicate with a Python backend.
+-   It shows how public APIs and machine-learning models can be used
+    together.
+-   It encourages users to interpret information and verify important
+    decisions with trusted authorities or experts.
+
+8.  LIMITATIONS — EXPLAIN HONESTLY
+
+-   GDACS is an alert and event source, not a guarantee that every local
+    hazard is represented.
+-   Nearby-event distance is only an approximate geographic signal; it
+    is not a precise safety or evacuation assessment.
+-   The crop model’s 94.08% figure is held-out validation accuracy on
+    its dataset, not guaranteed field accuracy.
+-   The finance classifier is a prototype trained with synthetic/example
+    data.
+-   Crop seasons are broad guidance and need local agricultural
+    verification.
+-   A successful backend online/status response does not prove every
+    frontend feature has passed full integration testing.
+
+9.  CURRENT DEPLOYMENT STATUS
+
+The NEXA frontend repository is on GitHub Pages. The backend service has
+been deployed on Render at: https://nexa-g90i.onrender.com
+
+The service returned: service = NEXA AI Backend status = online version
+= 2.0
+
+This shows that the backend status endpoint is responding. The remaining
+engineering task is to verify the frontend backend URL and test each
+module end-to-end.
+
+10. POSSIBLE QUESTIONS FROM THE TEACHER
+
+Q: What is an API? A: A way for one program to request data or a service
+from another program.
+
+Q: Why separate frontend and backend? A: The frontend displays the
+interface; the backend handles processing and keeps secret keys away
+from public browser code.
+
+Q: What is GDACS? A: The Global Disaster Awareness and Coordination
+System, which publishes disaster-event information and alerts.
+
+Q: Is NEXA an official emergency warning system? A: No. It is an
+information prototype. Official government and emergency instructions
+must always take priority.
+
+Q: What does the crop model do? A: It classifies a leaf image into one
+of the supported PlantVillage categories.
+
+Q: What does 94.08% mean? A: It is the reported accuracy on a held-out
+validation dataset during training, not a guarantee for every real-world
+photo.
+
+Q: Why use Gemini? A: To provide a conversational assistant that can
+explain or help users work with supported NEXA topics.
+
+Q: Is the finance AI fully reliable? A: No. It is an experimental
+prototype and its output needs verification.
+
+11. CLOSING STATEMENT
+
+“In conclusion, NEXA demonstrates how web development, APIs, and AI
+models can be combined to build a useful information platform. It is
+still a prototype, so I have also identified its limitations and the
+tests needed to improve its reliability. Thank you.”
+
+REFERENCE LINKS GDACS API documentation:
+https://www.gdacs.org/gdacsapi/swagger/index.html Gemini API guide:
+https://ai.google.dev/gemini-api/docs/get-started

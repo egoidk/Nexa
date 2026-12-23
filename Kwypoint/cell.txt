@@ -1,0 +1,392 @@
+NEXA — COMPLETE AI PIPELINE (PLAIN TEXT VERSION)
+Run the numbered code sections in order in Google Colab.
+
+IMPORTANT:
+- This is a plain .txt guide containing the code in sequence.
+- Paste ONE numbered code section into ONE Colab cell, then run it before moving to the next.
+- Sections 06–08 train a fresh model. Skip them if you are only continuing with your already-trained model.
+- The dataset-loading/preparation sections may need adjustment if the Hugging Face dataset schema changes.
+- Your existing trained model and TensorFlow.js conversion are already complete; do not repeat training just to continue website integration.
+
+
+========================================================================
+NEXA — Complete Crop Disease AI Pipeline
+**Numbered, reusable Google Colab notebook**
+
+This notebook covers dependency installation, dataset loading, training, evaluation, saving, inference-only export, TensorFlow.js conversion, and verification.
+
+**Important:** Running the training section again will train a new model. Your existing trained model does not need retraining to continue website integration. If you only want to convert an existing model, skip cells 03–08 and use the saved model paths in cells 09 onward.
+
+Model scope: 38 PlantVillage classes. Validation accuracy is not a guarantee of real-world field accuracy.
+========================================================================
+
+
+========================================================================
+01 — Install dependencies
+========================================================================
+
+
+--- CODE SECTION 01 ---
+Copy everything in this section into one Colab code cell:
+
+!pip -q install --upgrade tensorflow==2.22.0 datasets huggingface_hub pillow scikit-learn
+
+--- END SECTION 01 ---
+
+
+========================================================================
+02 — Connect Google Drive and set project paths
+========================================================================
+
+
+--- CODE SECTION 02 ---
+Copy everything in this section into one Colab code cell:
+
+from google.colab import drive
+drive.mount('/content/drive')
+
+import os, json, numpy as np
+PROJECT_DIR = "/content/drive/MyDrive/NEXA_AI"
+os.makedirs(PROJECT_DIR, exist_ok=True)
+
+KERAS_PATH = os.path.join(PROJECT_DIR, "NEXA_Crop_Disease_AI.keras")
+CLASS_PATH = os.path.join(PROJECT_DIR, "class_names.json")
+SAVEDMODEL_PATH = os.path.join(PROJECT_DIR, "NEXA_Inference")
+TFJS_PATH = os.path.join(PROJECT_DIR, "NEXA_TFJS")
+
+print("Project folder:", PROJECT_DIR)
+
+--- END SECTION 02 ---
+
+
+========================================================================
+03 — Load PlantVillage dataset
+
+This uses the Hugging Face dataset repository used in the NEXA project. The cell inspects the dataset schema and selects the image and label columns automatically. If the repository requires authentication or has changed its schema, the cell will stop with a clear error rather than silently loading the wrong data.
+========================================================================
+
+
+--- CODE SECTION 03 ---
+Copy everything in this section into one Colab code cell:
+
+from datasets import load_dataset
+
+DATASET_ID = "mohanty/PlantVillage"
+dataset = load_dataset(DATASET_ID)
+
+print(dataset)
+print("Available splits:", list(dataset.keys()))
+for split_name, split_data in dataset.items():
+    print(split_name, split_data.column_names, len(split_data))
+
+--- END SECTION 03 ---
+
+
+========================================================================
+04 — Prepare images, labels, and train/validation split
+========================================================================
+
+
+--- CODE SECTION 04 ---
+Copy everything in this section into one Colab code cell:
+
+from PIL import Image
+from sklearn.model_selection import train_test_split
+
+# Use the available training split, or the first available split.
+source_split = "train" if "train" in dataset else list(dataset.keys())[0]
+ds = dataset[source_split]
+
+image_candidates = [c for c in ds.column_names if c.lower() in ("image", "img", "photo")]
+label_candidates = [c for c in ds.column_names if c.lower() in ("label", "labels", "class", "category")]
+
+if not image_candidates or not label_candidates:
+    raise ValueError(
+        f"Could not identify image/label columns. Found: {ds.column_names}. "
+        "Inspect the dataset columns and set IMAGE_COLUMN and LABEL_COLUMN manually."
+    )
+
+IMAGE_COLUMN = image_candidates[0]
+LABEL_COLUMN = label_candidates[0]
+
+features = ds.features[LABEL_COLUMN]
+if hasattr(features, "names") and features.names:
+    class_names = list(features.names)
+    labels = np.asarray(ds[LABEL_COLUMN], dtype=np.int32)
+else:
+    raw_labels = ds[LABEL_COLUMN]
+    unique_labels = sorted(set(raw_labels))
+    class_names = [str(x) for x in unique_labels]
+    label_to_id = {v:i for i,v in enumerate(unique_labels)}
+    labels = np.asarray([label_to_id[x] for x in raw_labels], dtype=np.int32)
+
+images = []
+for item in ds[IMAGE_COLUMN]:
+    if isinstance(item, dict) and item.get("bytes") is not None:
+        import io
+        im = Image.open(io.BytesIO(item["bytes"]))
+    elif isinstance(item, dict) and item.get("path"):
+        im = Image.open(item["path"])
+    else:
+        im = item
+    images.append(np.asarray(im.convert("RGB").resize((160,160)), dtype=np.uint8))
+
+X = np.stack(images)
+y = labels
+
+if len(class_names) != 38:
+    print("WARNING: Dataset has", len(class_names), "classes, not 38.")
+
+X_train, X_val, y_train, y_val = train_test_split(
+    X, y, test_size=0.20, random_state=42, stratify=y
+)
+
+with open(CLASS_PATH, "w") as f:
+    json.dump(class_names, f, indent=2)
+
+print("Images:", X.shape)
+print("Classes:", len(class_names))
+print("Training:", X_train.shape, "Validation:", X_val.shape)
+
+--- END SECTION 04 ---
+
+
+========================================================================
+05 — Build MobileNetV2 classifier
+========================================================================
+
+
+--- CODE SECTION 05 ---
+Copy everything in this section into one Colab code cell:
+
+import tensorflow as tf
+from tensorflow.keras import layers, Model
+from tensorflow.keras.applications import MobileNetV2
+
+tf.keras.utils.set_random_seed(42)
+
+NUM_CLASSES = len(class_names)
+data_augmentation = tf.keras.Sequential([
+    layers.RandomFlip("horizontal"),
+    layers.RandomRotation(0.08),
+    layers.RandomZoom(0.10),
+], name="augmentation")
+
+base_model = MobileNetV2(
+    input_shape=(160,160,3),
+    include_top=False,
+    weights="imagenet"
+)
+base_model.trainable = False
+
+inputs = layers.Input(shape=(160,160,3), name="input_layer_1")
+x = data_augmentation(inputs)
+x = tf.keras.applications.mobilenet_v2.preprocess_input(x)
+x = base_model(x, training=False)
+x = layers.GlobalAveragePooling2D()(x)
+x = layers.Dropout(0.25)(x)
+outputs = layers.Dense(NUM_CLASSES, activation="softmax", name="dense")(x)
+
+model = Model(inputs, outputs)
+model.compile(
+    optimizer=tf.keras.optimizers.Adam(learning_rate=1e-3),
+    loss="sparse_categorical_crossentropy",
+    metrics=["accuracy"]
+)
+model.summary()
+
+--- END SECTION 05 ---
+
+
+========================================================================
+06 — Train model
+========================================================================
+
+
+--- CODE SECTION 06 ---
+Copy everything in this section into one Colab code cell:
+
+history = model.fit(
+    X_train.astype("float32"),
+    y_train,
+    validation_data=(X_val.astype("float32"), y_val),
+    epochs=8,
+    batch_size=32
+)
+
+--- END SECTION 06 ---
+
+
+========================================================================
+07 — Evaluate model
+========================================================================
+
+
+--- CODE SECTION 07 ---
+Copy everything in this section into one Colab code cell:
+
+loss, accuracy = model.evaluate(X_val.astype("float32"), y_val, verbose=1)
+print(f"Validation accuracy: {accuracy*100:.2f}%")
+
+--- END SECTION 07 ---
+
+
+========================================================================
+08 — Save trained Keras model and class names
+========================================================================
+
+
+--- CODE SECTION 08 ---
+Copy everything in this section into one Colab code cell:
+
+model.save(KERAS_PATH)
+with open(CLASS_PATH, "w") as f:
+    json.dump(class_names, f, indent=2)
+
+print("Saved:", KERAS_PATH)
+print("Saved:", CLASS_PATH)
+
+--- END SECTION 08 ---
+
+
+========================================================================
+09 — Create inference-only model (no training augmentation)
+
+This cell loads the saved trained model and bypasses the augmentation block while reusing the learned MobileNetV2, pooling, dropout, and dense weights. It does not retrain.
+========================================================================
+
+
+--- CODE SECTION 09 ---
+Copy everything in this section into one Colab code cell:
+
+model = tf.keras.models.load_model(KERAS_PATH)
+
+inputs = tf.keras.Input(shape=(160,160,3))
+x = model.get_layer("mobilenetv2_1.00_160")(inputs)
+x = model.get_layer("global_average_pooling2d")(x)
+x = model.get_layer("dropout")(x, training=False)
+outputs = model.get_layer("dense")(x)
+
+inference_model = tf.keras.Model(inputs, outputs)
+test_output = inference_model(tf.zeros((1,160,160,3)), training=False)
+print("Inference output shape:", test_output.shape)
+
+assert test_output.shape[-1] == len(class_names), "Class count mismatch"
+
+--- END SECTION 09 ---
+
+
+========================================================================
+10 — Export inference model as SavedModel
+========================================================================
+
+
+--- CODE SECTION 10 ---
+Copy everything in this section into one Colab code cell:
+
+import shutil
+if os.path.exists(SAVEDMODEL_PATH):
+    shutil.rmtree(SAVEDMODEL_PATH)
+
+inference_model.export(SAVEDMODEL_PATH)
+print("Exported:", SAVEDMODEL_PATH)
+
+--- END SECTION 10 ---
+
+
+========================================================================
+11 — Install isolated Python 3.11 conversion environment
+========================================================================
+
+
+--- CODE SECTION 11 ---
+Copy everything in this section into one Colab code cell:
+
+!pip -q install uv
+!uv python install 3.11
+!uv venv --python 3.11 /content/nexa-env
+!uv pip install --python /content/nexa-env/bin/python tensorflow==2.15.1 tensorflowjs==4.22.0
+!uv pip install --python /content/nexa-env/bin/python setuptools==80.9.0
+
+--- END SECTION 11 ---
+
+
+========================================================================
+12 — Convert SavedModel to TensorFlow.js GraphModel
+========================================================================
+
+
+--- CODE SECTION 12 ---
+Copy everything in this section into one Colab code cell:
+
+import os, shutil
+if os.path.exists(TFJS_PATH):
+    shutil.rmtree(TFJS_PATH)
+os.makedirs(TFJS_PATH, exist_ok=True)
+
+! /content/nexa-env/bin/tensorflowjs_converter --input_format=tf_saved_model --output_format=tfjs_graph_model --signature_name=serve --saved_model_tags=serve /content/drive/MyDrive/NEXA_AI/NEXA_Inference /content/drive/MyDrive/NEXA_AI/NEXA_TFJS
+
+--- END SECTION 12 ---
+
+
+========================================================================
+13 — Verify TensorFlow.js files
+========================================================================
+
+
+--- CODE SECTION 13 ---
+Copy everything in this section into one Colab code cell:
+
+required = [
+    os.path.join(TFJS_PATH, "model.json"),
+    os.path.join(TFJS_PATH, "group1-shard1of3.bin"),
+    os.path.join(TFJS_PATH, "group1-shard2of3.bin"),
+    os.path.join(TFJS_PATH, "group1-shard3of3.bin"),
+]
+for path in required:
+    print(("FOUND  " if os.path.isfile(path) else "MISSING"), path)
+    if os.path.isfile(path):
+        print("        ", os.path.getsize(path), "bytes")
+
+assert all(os.path.isfile(p) for p in required), "One or more TFJS files are missing."
+print("NEXA TensorFlow.js conversion files verified.")
+
+--- END SECTION 13 ---
+
+
+========================================================================
+14 — Test the inference model on one validation image
+========================================================================
+
+
+--- CODE SECTION 14 ---
+Copy everything in this section into one Colab code cell:
+
+import matplotlib.pyplot as plt
+
+sample_index = 0
+sample = X_val[sample_index]
+probs = inference_model(np.expand_dims(sample.astype("float32"), 0), training=False).numpy()[0]
+top_indices = np.argsort(probs)[::-1][:5]
+
+plt.figure(figsize=(5,5))
+plt.imshow(sample)
+plt.axis("off")
+plt.show()
+
+print("Top 5 predictions:")
+for idx in top_indices:
+    print(f"{class_names[idx]}: {probs[idx]*100:.2f}%")
+
+--- END SECTION 14 ---
+
+
+========================================================================
+Important notes for website integration
+
+- Keep `model.json` and all referenced `.bin` shards together in the same model directory in GitHub.
+- Load the converted model with TensorFlow.js `tf.loadGraphModel(...)`.
+- The model input is RGB, 160×160, float32. The MobileNetV2 preprocessing operation is part of the exported model graph, so feed resized pixel values in the 0–255 range; do not apply MobileNetV2 preprocessing a second time.
+- The model only predicts among its trained PlantVillage classes. A confidence threshold is only a simple uncertainty warning, not a true unknown-disease detector.
+- Do not present the validation score as guaranteed field accuracy.
+========================================================================
